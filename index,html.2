@@ -1,0 +1,351 @@
+
+<!DOCTYPE html>
+<html lang="id">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>NEON HAND TRACKING</title>
+
+<style>
+* { box-sizing:border-box; }
+
+body {
+  margin:0;
+  background:#070716;
+  color:white;
+  font-family:Arial,sans-serif;
+  text-align:center;
+}
+
+h1 {
+  color:#00ffff;
+  text-shadow:0 0 15px cyan;
+  margin:22px 0 5px;
+}
+
+.camera {
+  width:95%;
+  max-width:700px;
+  margin:15px auto;
+  position:relative;
+  overflow:hidden;
+  border:2px solid cyan;
+  border-radius:15px;
+  box-shadow:0 0 20px cyan;
+  background:#111;
+}
+
+video {
+  display:block;
+  width:100%;
+  transform:scaleX(-1);
+}
+
+canvas {
+  position:absolute;
+  inset:0;
+  width:100%;
+  height:100%;
+  pointer-events:none;
+}
+
+#status {
+  color:#00ffbb;
+  font-size:14px;
+}
+
+.buttons {
+  display:grid;
+  grid-template-columns:repeat(2,1fr);
+  gap:9px;
+  padding:12px;
+  max-width:700px;
+  margin:auto;
+}
+
+button {
+  background:#11152d;
+  color:white;
+  border:1px solid #00d9ff;
+  border-radius:10px;
+  padding:14px 5px;
+  font-weight:bold;
+}
+
+button:active {
+  background:#007bff;
+}
+
+#video {
+  display:block;
+}
+</style>
+</head>
+
+<body>
+
+<h1>NEON HAND FX</h1>
+<p>REAL TIME HAND TRACKING</p>
+
+<div class="camera">
+  <video id="video" autoplay playsinline muted></video>
+  <canvas id="canvas"></canvas>
+</div>
+
+<p id="status">KAMERA BELUM AKTIF</p>
+
+<div class="buttons">
+  <button onclick="startCamera()">START CAMERA</button>
+  <button onclick="switchCamera()">GANTI KAMERA</button>
+  <button onclick="setMode('neon')">NEON HAND</button>
+  <button onclick="setMode('heart')">PINK HEART</button>
+  <button onclick="setMode('rain')">BLUE PARTICLE</button>
+  <button onclick="setMode('laser')">LASER</button>
+  <button onclick="setMode('off')">TRACKING ONLY</button>
+</div>
+
+<script src="https://cdn.jsdelivr.net/npm/@mediapipe/hands/hands.js"></script>
+
+<script>
+const video = document.getElementById("video");
+const canvas = document.getElementById("canvas");
+const ctx = canvas.getContext("2d");
+const statusText = document.getElementById("status");
+
+let hands;
+let stream;
+let running = false;
+let facing = "user";
+let mode = "neon";
+let landmarks = [];
+let particles = [];
+let lastFrame = 0;
+
+const connections = [
+ [0,1],[1,2],[2,3],[3,4],
+ [0,5],[5,6],[6,7],[7,8],
+ [5,9],[9,10],[10,11],[11,12],
+ [9,13],[13,14],[14,15],[15,16],
+ [13,17],[17,18],[18,19],[19,20],
+ [0,17]
+];
+
+function setMode(value) {
+ mode = value;
+ particles = [];
+}
+
+function resizeCanvas() {
+ if (!video.videoWidth) return;
+ canvas.width = video.videoWidth;
+ canvas.height = video.videoHeight;
+}
+
+function point(p) {
+ return {
+  x:(1-p.x)*canvas.width,
+  y:p.y*canvas.height
+ };
+}
+
+function drawNeon(hand) {
+ ctx.save();
+
+ ctx.lineWidth = 5;
+ ctx.strokeStyle = "#00ffff";
+ ctx.shadowBlur = 18;
+ ctx.shadowColor = "#00ffff";
+
+ connections.forEach(([a,b]) => {
+  const p1 = point(hand[a]);
+  const p2 = point(hand[b]);
+
+  ctx.beginPath();
+  ctx.moveTo(p1.x,p1.y);
+  ctx.lineTo(p2.x,p2.y);
+  ctx.stroke();
+ });
+
+ hand.forEach((p,i) => {
+  const pos = point(p);
+
+  ctx.beginPath();
+  ctx.arc(pos.x,pos.y,i===8 ? 9:5,0,Math.PI*2);
+  ctx.fillStyle = i===8 ? "#ff00ff":"white";
+  ctx.fill();
+ });
+
+ ctx.restore();
+}
+
+function addParticle(x,y,type) {
+ particles.push({
+  x,y,
+  vx:(Math.random()-.5)*3,
+  vy:(Math.random()-.5)*3,
+  life:1,
+  type
+ });
+}
+
+function drawParticles() {
+ landmarks.forEach(hand => {
+  const p = point(hand[8]);
+
+  if(Math.random()<0.6) {
+   const type = mode==="heart" ? "♥" :
+                mode==="rain" ? "✦" : "•";
+   addParticle(p.x,p.y,type);
+  }
+ });
+
+ ctx.save();
+
+ particles.forEach(p => {
+  p.x += p.vx;
+  p.y += p.vy;
+  p.life -= 0.012;
+
+  ctx.globalAlpha = Math.max(0,p.life);
+  ctx.font = "22px Arial";
+  ctx.fillStyle = mode==="heart" ? "#ff39b9":"#27caff";
+  ctx.shadowBlur = 15;
+  ctx.shadowColor = ctx.fillStyle;
+  ctx.fillText(p.type,p.x,p.y);
+ });
+
+ ctx.restore();
+
+ particles = particles.filter(p => p.life>0);
+}
+
+function drawLaser() {
+ landmarks.forEach(hand => {
+  const p = point(hand[8]);
+
+  ctx.save();
+  ctx.strokeStyle = "#ff00ff";
+  ctx.lineWidth = 3;
+  ctx.shadowBlur = 20;
+  ctx.shadowColor = "#ff00ff";
+
+  ctx.beginPath();
+  ctx.moveTo(p.x,p.y);
+  ctx.lineTo(p.x+Math.sin(Date.now()/100)*100,p.y-150);
+  ctx.stroke();
+
+  ctx.restore();
+ });
+}
+
+function animate(time) {
+ requestAnimationFrame(animate);
+
+ if(!canvas.width) return;
+
+ ctx.clearRect(0,0,canvas.width,canvas.height);
+
+ if(mode==="neon" || mode==="off") {
+  landmarks.forEach(drawNeon);
+ }
+
+ if(mode==="heart" || mode==="rain") {
+  drawParticles();
+ }
+
+ if(mode==="laser") {
+  drawLaser();
+ }
+}
+
+async function setupHands() {
+ hands = new Hands({
+  locateFile: file =>
+   "https://cdn.jsdelivr.net/npm/@mediapipe/hands/"+file
+ });
+
+ hands.setOptions({
+  maxNumHands:2,
+  modelComplexity:1,
+  minDetectionConfidence:0.6,
+  minTrackingConfidence:0.6
+ });
+
+ hands.onResults(results => {
+  landmarks = results.multiHandLandmarks || [];
+
+  statusText.innerText = landmarks.length
+   ? "TANGAN TERDETEKSI: "+landmarks.length
+   : "KAMERA AKTIF - CARI TANGAN";
+ });
+}
+
+async function startCamera() {
+ try {
+  if(!window.isSecureContext ||
+     !navigator.mediaDevices?.getUserMedia) {
+   statusText.innerText =
+    "BUKA HALAMAN MELALUI HTTPS ATAU LOCALHOST";
+   return;
+  }
+
+  if(stream) {
+   stream.getTracks().forEach(t=>t.stop());
+  }
+
+  if(!hands) {
+   statusText.innerText="MEMUAT HAND TRACKING...";
+   await setupHands();
+  }
+
+  stream = await navigator.mediaDevices.getUserMedia({
+   audio:false,
+   video:{
+    facingMode:facing,
+    width:{ideal:640},
+    height:{ideal:480}
+   }
+  });
+
+  video.srcObject=stream;
+  await video.play();
+
+  resizeCanvas();
+  running=true;
+
+  statusText.innerText="KAMERA AKTIF - CARI TANGAN";
+
+  processFrame();
+
+ } catch(error) {
+  statusText.innerText="GAGAL: "+error.message;
+ }
+}
+
+async function processFrame() {
+ if(!running) return;
+
+ if(video.readyState>=2 && hands) {
+  try {
+   await hands.send({image:video});
+  } catch(error) {
+   console.log(error);
+  }
+ }
+
+ requestAnimationFrame(processFrame);
+}
+
+async function switchCamera() {
+ facing = facing==="user" ? "environment":"user";
+ if(running) await startCamera();
+}
+
+window.addEventListener("resize",resizeCanvas);
+
+requestAnimationFrame(animate);
+</script>
+
+</body>
+</html>
+
